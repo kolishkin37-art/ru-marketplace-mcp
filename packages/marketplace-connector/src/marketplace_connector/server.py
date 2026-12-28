@@ -340,6 +340,17 @@ async def censorshop_search(request: Request) -> JSONResponse:
             sort_by="price",
         )
         data = result.model_dump(mode="json", exclude_none=True) if hasattr(result, "model_dump") else {}
+        # Keep source-level failures observable in hosted REST deployments.
+        # Log bounded, redacted diagnostics only, never offer payloads/secrets.
+        for outcome in data.get("source_outcomes", []):
+            if isinstance(outcome, dict) and outcome.get("status") not in {"ok", "success"}:
+                log_event(
+                    "censorshop.source_unavailable",
+                    source=source,
+                    status=str(outcome.get("status", "unknown"))[:40],
+                    error_code=str(outcome.get("error_code", ""))[:60],
+                    detail=redact_error_text(str(outcome.get("detail", "")), 180),
+                )
         offers = []
         raw_offers = data.get("offers", [])
         for offer in raw_offers if isinstance(raw_offers, list) else []:
