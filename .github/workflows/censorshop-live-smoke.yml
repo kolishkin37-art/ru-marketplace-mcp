@@ -8,35 +8,43 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         marketplace: [yandex, wildberries, ozon]
     steps:
-      - name: POST live search request
+      - name: POST live search request and require real offers
         env:
           MARKETPLACE: ${{ matrix.marketplace }}
         run: |
           python - <<'PY'
-          import json, os, urllib.request, urllib.error
-          payload = json.dumps({"q": "чехол для iphone 15", "marketplace": os.environ["MARKETPLACE"], "limit": 3}).encode()
+          import json, os, urllib.request
+          marketplace = os.environ["MARKETPLACE"]
+          payload = json.dumps({"q": "чехол для iphone 15", "marketplace": marketplace, "limit": 3}).encode()
           req = urllib.request.Request(
               "https://ru-marketplace-mcp-zb4v.onrender.com/search",
               data=payload,
               headers={"Content-Type": "application/json"},
               method="POST",
           )
-          try:
-              with urllib.request.urlopen(req, timeout=90) as response:
-                  data = json.loads(response.read())
-                  print(json.dumps({
-                      "http_status": response.status,
-                      "marketplace": os.environ["MARKETPLACE"],
-                      "result_count": len(data.get("results", [])),
-                      "complete": data.get("complete"),
-                      "source_outcomes": data.get("source_outcomes", []),
-                      "warnings": data.get("warnings", []),
-                      "error": data.get("error"),
-                  }, ensure_ascii=False))
-          except urllib.error.HTTPError as exc:
-              print("HTTP", exc.code, exc.read().decode("utf-8", "replace")[:2000])
-              raise
+          with urllib.request.urlopen(req, timeout=100) as response:
+              data = json.loads(response.read())
+              results = data.get("results", [])
+              print(json.dumps({
+                  "http_status": response.status,
+                  "marketplace": marketplace,
+                  "result_count": len(results),
+                  "complete": data.get("complete"),
+                  "source_outcomes": data.get("source_outcomes", []),
+                  "warnings": data.get("warnings", []),
+                  "sample_titles": [x.get("title") for x in results[:3]],
+              }, ensure_ascii=False))
+              if not results:
+                  raise SystemExit(f"{marketplace}: HTTP succeeded but no product offers were returned")
+              for item in results:
+                  if not isinstance(item.get("title"), str) or not item["title"].strip():
+                      raise SystemExit(f"{marketplace}: offer without a title")
+                  if not isinstance(item.get("url"), str) or not item["url"].startswith("https://"):
+                      raise SystemExit(f"{marketplace}: offer without a valid HTTPS product URL")
+                  if item.get("marketplace") != marketplace:
+                      raise SystemExit(f"{marketplace}: offer source mismatch")
           PY
