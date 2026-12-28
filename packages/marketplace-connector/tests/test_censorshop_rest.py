@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -16,10 +17,10 @@ class _Request:
         self.client = SimpleNamespace(host=host)
         self.headers = {} if content_length is None else {"content-length": content_length}
 
-    async def json(self):
+    async def body(self):
         if isinstance(self._payload, Exception):
             raise self._payload
-        return self._payload
+        return json.dumps(self._payload).encode("utf-8")
 
 
 @pytest.fixture(autouse=True)
@@ -44,6 +45,12 @@ def _reset_search_limits():
 def test_censorshop_search_rejects_invalid_payload(payload, status):
     response = asyncio.run(server.censorshop_search(_Request(payload)))
     assert response.status_code == status
+
+
+def test_censorshop_search_rejects_oversized_body():
+    request = _Request({"q": "phone", "marketplace": "ozon"}, content_length="20000")
+    response = asyncio.run(server.censorshop_search(request))
+    assert response.status_code == 413
 
 
 def test_censorshop_search_rejects_invalid_json():
