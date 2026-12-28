@@ -172,6 +172,64 @@ ENV MCP_TRANSPORT=http \
 USER app
 
 RUN python -c 'from playwright.sync_api import sync_playwright; sync_playwright().start().stop()'
+RUN python - <<'PY'
+import json
+import os
+import signal
+import subprocess
+import tempfile
+import time
+import urllib.request
+
+profile = tempfile.mkdtemp(prefix="censorshop-cdp-smoke-")
+command = [
+    os.environ["CHROME_BINARY"],
+    "--remote-debugging-port=9222",
+    "--remote-debugging-address=127.0.0.1",
+    f"--user-data-dir={profile}",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "about:blank",
+]
+proc = subprocess.Popen(
+    command,
+    start_new_session=True,
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.PIPE,
+)
+try:
+    deadline = time.monotonic() + 12
+    ready = False
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            break
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:9222/json/version", timeout=0.5) as response:
+                ready = response.status == 200 and isinstance(json.load(response), dict)
+            if ready:
+                break
+        except Exception:
+            time.sleep(0.2)
+    if not ready:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            _, stderr = proc.communicate(timeout=3)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            _, stderr = proc.communicate(timeout=3)
+        detail = stderr.decode("utf-8", "replace")[-3000:]
+        raise SystemExit(f"Chromium CDP smoke test failed; exit={proc.returncode}; stderr={detail}")
+    print("Chromium CDP smoke test passed")
+finally:
+    if proc.poll() is None:
+        os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=3)
+PY
 
 EXPOSE 8000
 
