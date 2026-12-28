@@ -126,7 +126,7 @@ RUN apt-get update \
 # CDP remains bound to 127.0.0.1 by chrome_cdp.py; it is never exposed publicly.
 RUN printf '%s\n' \
     '#!/bin/sh' \
-    'exec xvfb-run -a -s "-screen 0 1365x768x24 -nolisten tcp" /usr/bin/chromium --disable-dev-shm-usage "$@"' \
+    'exec xvfb-run -a -s "-screen 0 1365x768x24 -nolisten tcp" /usr/bin/chromium --no-sandbox --disable-dev-shm-usage "$@"' \
     > /usr/local/bin/chrome-cdp-wrapper \
     && chmod 0755 /usr/local/bin/chrome-cdp-wrapper
 
