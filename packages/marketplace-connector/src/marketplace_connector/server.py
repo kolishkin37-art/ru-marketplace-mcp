@@ -323,22 +323,26 @@ async def censorshop_search(request: Request) -> JSONResponse:
             url = offer.get("url") or ""
             if not title or not isinstance(url, str) or not url.startswith(("https://", "http://")):
                 continue
-            offers.append({
-                "title": title,
-                "url": url,
-                "snippet": offer.get("seller") or offer.get("brand") or "",
-                "marketplace": source,
-                "price_rub": offer.get("price_rub"),
-                "rating": offer.get("rating"),
-                "rating_count": offer.get("rating_count"),
-            })
-        return JSONResponse({
-            "results": offers,
-            "offers": offers,
-            "source_outcomes": data.get("source_outcomes", []),
-            "complete": data.get("complete", False),
-            "warnings": data.get("warnings", []),
-        })
+            offers.append(
+                {
+                    "title": title,
+                    "url": url,
+                    "snippet": offer.get("seller") or offer.get("brand") or "",
+                    "marketplace": source,
+                    "price_rub": offer.get("price_rub"),
+                    "rating": offer.get("rating"),
+                    "rating_count": offer.get("rating_count"),
+                }
+            )
+        return JSONResponse(
+            {
+                "results": offers,
+                "offers": offers,
+                "source_outcomes": data.get("source_outcomes", []),
+                "complete": data.get("complete", False),
+                "warnings": data.get("warnings", []),
+            }
+        )
     except Exception as exc:
         log_event("censorshop.search_failed", source=source, error=type(exc).__name__)
         return JSONResponse({"error": "Поиск временно недоступен."}, status_code=502)
