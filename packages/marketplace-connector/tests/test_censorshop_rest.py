@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -45,6 +46,12 @@ def _reset_search_limits():
 def test_censorshop_search_rejects_invalid_payload(payload, status):
     response = asyncio.run(server.censorshop_search(_Request(payload)))
     assert response.status_code == status
+
+
+def test_censorshop_search_rejects_oversized_body():
+    request = _Request({"q": "phone", "marketplace": "ozon"}, content_length="20000")
+    response = asyncio.run(server.censorshop_search(request))
+    assert response.status_code == 413
 
 
 def test_censorshop_search_rejects_oversized_body():
