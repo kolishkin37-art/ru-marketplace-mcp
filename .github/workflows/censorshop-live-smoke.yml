@@ -22,7 +22,7 @@ jobs:
           marketplace = os.environ["MARKETPLACE"]
           payload = json.dumps({"q": "чехол для iphone 15", "marketplace": marketplace, "limit": 3}).encode()
           req = urllib.request.Request(
-              "https://ru-marketplace-mcp-frankfurt.onrender.com/search",
+              "https://ru-marketplace-mcp-frankfurt-v2.onrender.com/search",
               data=payload,
               headers={"Content-Type": "application/json"},
               method="POST",
