@@ -297,9 +297,11 @@ async def censorshop_search(request: Request) -> JSONResponse:
         except ValueError:
             return JSONResponse({"error": "Некорректный Content-Length."}, status_code=400)
     try:
-        body = await request.body()
-        if len(body) > _SEARCH_BODY_MAX_BYTES:
-            return JSONResponse({"error": "Тело запроса слишком большое."}, status_code=413)
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > _SEARCH_BODY_MAX_BYTES:
+                return JSONResponse({"error": "Тело запроса слишком большое."}, status_code=413)
         payload = json.loads(body)
     except (json.JSONDecodeError, UnicodeDecodeError):
         return JSONResponse({"error": "Ожидается JSON."}, status_code=400)
