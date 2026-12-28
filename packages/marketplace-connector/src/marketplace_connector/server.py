@@ -49,7 +49,10 @@ NEVER write to stdout in a stdio MCP server — it corrupts JSON-RPC.
 from __future__ import annotations
 
 import asyncio
+import json
 import ntpath
+import time
+from collections import deque
 from collections.abc import Callable
 from typing import Any
 
@@ -62,6 +65,8 @@ from mcp_core.redact import redact_error_text
 from mcp_core.resources import mount_child, register_reference_resources
 from mcp_core.source_selection import ENV_VAR, canonical, selected, wanted
 from pydantic import BaseModel, Field
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from marketplace_connector.capabilities import CAPABILITIES, effective_capabilities
 from marketplace_connector.unblock import UNBLOCK_PAGES
@@ -255,6 +260,123 @@ def _mount_all() -> None:
 
 
 _mount_all()
+
+
+# CensorShop REST adapter; keep this route small, bounded and read-only.
+# FastMCP custom routes are not
+# covered by MCP bearer middleware, so this endpoint exposes only bounded,
+# read-only product search and applies its own per-client rate limit.
+_SEARCH_RATE_WINDOW_S = 60.0
+_SEARCH_RATE_MAX = 24
+_SEARCH_RATE_CLIENTS_MAX = 1024
+_SEARCH_BODY_MAX_BYTES = 16 * 1024
+_SEARCH_RATE_EVENTS: dict[str, deque[float]] = {}
+
+
+@mcp.custom_route("/search", methods=["POST"])
+async def censorshop_search(request: Request) -> JSONResponse:
+    """Small REST adapter for the CensorShop Android client."""
+    client = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    if client not in _SEARCH_RATE_EVENTS and len(_SEARCH_RATE_EVENTS) >= _SEARCH_RATE_CLIENTS_MAX:
+        # Bound memory when requests arrive from many distinct client addresses.
+        oldest = min(
+            _SEARCH_RATE_EVENTS, key=lambda key: _SEARCH_RATE_EVENTS[key][0] if _SEARCH_RATE_EVENTS[key] else now
+        )
+        del _SEARCH_RATE_EVENTS[oldest]
+    events = _SEARCH_RATE_EVENTS.setdefault(client, deque())
+    while events and now - events[0] >= _SEARCH_RATE_WINDOW_S:
+        events.popleft()
+    if len(events) >= _SEARCH_RATE_MAX:
+        return JSONResponse({"error": "Слишком много запросов. Попробуйте позже."}, status_code=429)
+    events.append(now)
+
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > _SEARCH_BODY_MAX_BYTES:
+                return JSONResponse({"error": "Тело запроса слишком большое."}, status_code=413)
+        except ValueError:
+            return JSONResponse({"error": "Некорректный Content-Length."}, status_code=400)
+    try:
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > _SEARCH_BODY_MAX_BYTES:
+                return JSONResponse({"error": "Тело запроса слишком большое."}, status_code=413)
+        payload = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JSONResponse({"error": "Ожидается JSON."}, status_code=400)
+    except Exception:
+        return JSONResponse({"error": "Ожидается JSON."}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "Ожидается JSON-объект."}, status_code=400)
+
+    query = payload.get("q")
+    source = payload.get("marketplace")
+    limit = payload.get("limit", 5)
+    if not isinstance(query, str) or not 2 <= len(query.strip()) <= 200:
+        return JSONResponse({"error": "Запрос должен содержать от 2 до 200 символов."}, status_code=400)
+    if not isinstance(source, str) or source not in {"ozon", "wildberries", "yandex"}:
+        return JSONResponse({"error": "Неизвестный маркетплейс."}, status_code=400)
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 5:
+        return JSONResponse({"error": "Лимит должен быть от 1 до 5."}, status_code=400)
+
+    compare_module = _MOUNTED_MODULES.get("compare")
+    compare_fn = getattr(compare_module, "compare_prices", None) if compare_module else None
+    if not callable(compare_fn):
+        return JSONResponse({"error": "Модуль сравнения не загружен."}, status_code=503)
+
+    # The Android API uses the short label "yandex"; compare_prices
+    # accepts the registry's canonical source name "yandex_market".
+    compare_source = "yandex_market" if source == "yandex" else source
+
+    try:
+        result = await compare_fn(
+            query.strip(),
+            per_source_limit=limit,
+            sources=[compare_source],
+            in_stock_only=False,
+            sort_by="price",
+        )
+        data = result.model_dump(mode="json", exclude_none=True) if hasattr(result, "model_dump") else {}
+        offers = []
+        raw_offers = data.get("offers", [])
+        for offer in raw_offers if isinstance(raw_offers, list) else []:
+            if not isinstance(offer, dict):
+                continue
+            title = offer.get("title") or ""
+            url = offer.get("url") or ""
+            if (
+                not isinstance(title, str)
+                or not title.strip()
+                or not isinstance(url, str)
+                or not url.startswith(("https://", "http://"))
+            ):
+                continue
+            offers.append(
+                {
+                    "title": title,
+                    "url": url,
+                    "snippet": offer.get("seller") or offer.get("brand") or "",
+                    "marketplace": source,
+                    "price_rub": offer.get("price_rub"),
+                    "rating": offer.get("rating"),
+                    "rating_count": offer.get("rating_count"),
+                }
+            )
+        return JSONResponse(
+            {
+                "results": offers,
+                "offers": offers,
+                "source_outcomes": data.get("source_outcomes", []),
+                "complete": data.get("complete", False),
+                "warnings": data.get("warnings", []),
+            }
+        )
+    except Exception as exc:
+        log_event("censorshop.search_failed", source=source, error=type(exc).__name__)
+        return JSONResponse({"error": "Поиск временно недоступен."}, status_code=502)
 
 
 # START_BLOCK_HEALTH
