@@ -113,6 +113,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libatomic1 \
         chromium \
+        chromium-sandbox \
         xvfb \
         xauth \
         fonts-liberation \
