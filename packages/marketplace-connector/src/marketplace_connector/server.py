@@ -261,7 +261,8 @@ def _mount_all() -> None:
 _mount_all()
 
 
-# CensorShop's narrow public REST adapter. FastMCP custom routes are not
+# CensorShop REST adapter; keep this route small and read-only.
+# FastMCP custom routes are not
 # covered by MCP bearer middleware, so this endpoint exposes only bounded,
 # read-only product search and applies its own per-client rate limit.
 _SEARCH_RATE_WINDOW_S = 60.0
