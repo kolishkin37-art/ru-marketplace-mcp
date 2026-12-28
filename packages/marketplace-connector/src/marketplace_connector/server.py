@@ -265,7 +265,7 @@ _mount_all()
 # covered by MCP bearer middleware, so this endpoint exposes only bounded,
 # read-only product search and applies its own per-client rate limit.
 _SEARCH_RATE_WINDOW_S = 60.0
-_SEARCH_RATE_MAX = 8
+_SEARCH_RATE_MAX = 24
 _SEARCH_RATE_EVENTS: dict[str, deque[float]] = {}
 
 
