@@ -315,7 +315,7 @@ async def censorshop_search(request: Request) -> JSONResponse:
     limit = payload.get("limit", 5)
     if not isinstance(query, str) or not 2 <= len(query.strip()) <= 200:
         return JSONResponse({"error": "Запрос должен содержать от 2 до 200 символов."}, status_code=400)
-    if source not in {"ozon", "wildberries", "yandex"}:
+    if not isinstance(source, str) or source not in {"ozon", "wildberries", "yandex"}:
         return JSONResponse({"error": "Неизвестный маркетплейс."}, status_code=400)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 5:
         return JSONResponse({"error": "Лимит должен быть от 1 до 5."}, status_code=400)
@@ -339,10 +339,13 @@ async def censorshop_search(request: Request) -> JSONResponse:
         )
         data = result.model_dump(mode="json", exclude_none=True) if hasattr(result, "model_dump") else {}
         offers = []
-        for offer in data.get("offers", []):
+        raw_offers = data.get("offers", [])
+        for offer in raw_offers if isinstance(raw_offers, list) else []:
+            if not isinstance(offer, dict):
+                continue
             title = offer.get("title") or ""
             url = offer.get("url") or ""
-            if not title or not isinstance(url, str) or not url.startswith(("https://", "http://")):
+            if not isinstance(title, str) or not title.strip() or not isinstance(url, str) or not url.startswith(("https://", "http://")):
                 continue
             offers.append(
                 {
