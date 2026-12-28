@@ -49,6 +49,7 @@ NEVER write to stdout in a stdio MCP server — it corrupts JSON-RPC.
 from __future__ import annotations
 
 import asyncio
+import json
 import ntpath
 import time
 from collections import deque
@@ -267,6 +268,8 @@ _mount_all()
 # read-only product search and applies its own per-client rate limit.
 _SEARCH_RATE_WINDOW_S = 60.0
 _SEARCH_RATE_MAX = 24
+_SEARCH_RATE_CLIENTS_MAX = 1024
+_SEARCH_BODY_MAX_BYTES = 16 * 1024
 _SEARCH_RATE_EVENTS: dict[str, deque[float]] = {}
 
 
@@ -275,6 +278,10 @@ async def censorshop_search(request: Request) -> JSONResponse:
     """Small REST adapter for the CensorShop Android client."""
     client = request.client.host if request.client else "unknown"
     now = time.monotonic()
+    if client not in _SEARCH_RATE_EVENTS and len(_SEARCH_RATE_EVENTS) >= _SEARCH_RATE_CLIENTS_MAX:
+        # Bound memory when requests arrive from many distinct client addresses.
+        oldest = min(_SEARCH_RATE_EVENTS, key=lambda key: _SEARCH_RATE_EVENTS[key][0] if _SEARCH_RATE_EVENTS[key] else now)
+        del _SEARCH_RATE_EVENTS[oldest]
     events = _SEARCH_RATE_EVENTS.setdefault(client, deque())
     while events and now - events[0] >= _SEARCH_RATE_WINDOW_S:
         events.popleft()
@@ -282,8 +289,20 @@ async def censorshop_search(request: Request) -> JSONResponse:
         return JSONResponse({"error": "Слишком много запросов. Попробуйте позже."}, status_code=429)
     events.append(now)
 
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > _SEARCH_BODY_MAX_BYTES:
+                return JSONResponse({"error": "Тело запроса слишком большое."}, status_code=413)
+        except ValueError:
+            return JSONResponse({"error": "Некорректный Content-Length."}, status_code=400)
     try:
-        payload = await request.json()
+        body = await request.body()
+        if len(body) > _SEARCH_BODY_MAX_BYTES:
+            return JSONResponse({"error": "Тело запроса слишком большое."}, status_code=413)
+        payload = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JSONResponse({"error": "Ожидается JSON."}, status_code=400)
     except Exception:
         return JSONResponse({"error": "Ожидается JSON."}, status_code=400)
     if not isinstance(payload, dict):
