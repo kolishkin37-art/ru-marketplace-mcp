@@ -233,14 +233,26 @@ def _mount_all() -> None:
     chosen = selected()
     for name, module_path in mounts:
         if not wanted(name, chosen):
+            # Deselected, not broken. Recorded rather than dropped silently so
+            # marketplace_sources can tell "you turned this off" apart from
+            # "this failed to import".
             _SKIPPED[name] = f"deselected: not listed in {ENV_VAR}"
             continue
         try:
             module = __import__(module_path, fromlist=["mcp"])
+            # mount_child, not mount: every connector registers the shared
+            # `marketplace://errors` for its own standalone server, and this
+            # profile must serve that URI once, not once per mounted child
+            # (R-TOOL-RESOURCES).
             mount_child(mcp, module.mcp)
             _MOUNTED.append(name)
             _MOUNTED_MODULES[name] = module
         except Exception as exc:
+            # The import error is a *success* field of marketplace_sources, not
+            # a log line: it is stored in `skipped` and handed to the client.
+            # An exception message can carry a token or a proxy credential, so
+            # it is scrubbed with the same helper the error and log paths use,
+            # before it is stored.
             detail = redact_error_text(f"{type(exc).__name__}: {exc}", 200)
             _SKIPPED[name] = detail
             log_event("marketplace.mount_skipped", source=name, error=redact_error_text(detail, 120))
@@ -251,8 +263,9 @@ _mount_all()
 
 
 # CensorShop REST adapter; keep this route small, bounded and read-only.
-# FastMCP custom routes are not covered by MCP bearer middleware, so this
-# endpoint exposes only bounded, read-only product search and applies its own per-client rate limit.
+# FastMCP custom routes are not
+# covered by MCP bearer middleware, so this endpoint exposes only bounded,
+# read-only product search and applies its own per-client rate limit.
 _SEARCH_RATE_WINDOW_S = 60.0
 _SEARCH_RATE_MAX = 24
 _SEARCH_RATE_CLIENTS_MAX = 1024
@@ -314,6 +327,8 @@ async def censorshop_search(request: Request) -> JSONResponse:
     if not callable(compare_fn):
         return JSONResponse({"error": "Модуль сравнения не загружен."}, status_code=503)
 
+    # The Android API uses the short label "yandex"; compare_prices
+    # accepts the registry's canonical source name "yandex_market".
     compare_source = "yandex_market" if source == "yandex" else source
 
     try:
@@ -366,7 +381,14 @@ async def censorshop_search(request: Request) -> JSONResponse:
 
 # START_BLOCK_HEALTH
 def _health_part(name: str, producer: Callable[[], dict[str, Any]], fallback: dict[str, Any]) -> dict[str, Any]:
-    """Run one read-only health producer; a failure becomes part of the answer."""
+    """Run one read-only health producer; a failure becomes part of the answer.
+
+    A health tool that raises is worse than no health tool: the agent loses the
+    whole pre-flight answer because one part broke. ``fallback`` holds the
+    fields that part must keep even then (``cdp.reachable=false`` is the one an
+    agent branches on). Only the exception class reaches the answer, because a
+    message can carry a URL or a profile path; the detail goes to stderr.
+    """
     try:
         return producer()
     except Exception as exc:
@@ -375,7 +397,12 @@ def _health_part(name: str, producer: Callable[[], dict[str, Any]], fallback: di
 
 
 def _cdp_health() -> dict[str, Any]:
-    """Probe the CDP endpoint read-only; a missing optional Playwright is the answer."""
+    """Probe the CDP endpoint read-only; a missing optional Playwright is the answer.
+
+    The import is part of the probe: ``chrome_cdp`` pulls Playwright in at module
+    level and the cdp extra is optional, so with no browser tier installed this
+    must still answer instead of taking the server down.
+    """
     try:
         from mcp_core.transport import chrome_cdp
 
@@ -393,7 +420,13 @@ def _budget_health() -> dict[str, Any]:
 
 
 def _handoff_health() -> dict[str, Any]:
-    """The retained-challenge registry's diagnostics; imported lazily with the browser tier."""
+    """The retained-challenge registry's diagnostics; imported lazily with the browser tier.
+
+    A lease carries the scraping profile's absolute path, which holds the OS
+    user name, and the challenge URL, whose query can hold a one-time token.
+    Planning needs neither, so the answer keeps only the profile folder name
+    and the URL without query or fragment.
+    """
     from mcp_core.transport.browser_handoff import handoff_diagnostics
 
     report = handoff_diagnostics()
@@ -410,7 +443,14 @@ def _handoff_health() -> dict[str, Any]:
 
 
 def _effective_capabilities(name: str) -> dict[str, Any]:
-    """The capability fields of one source, following the mode it runs in."""
+    """The capability fields of one source, following the mode it runs in.
+
+    A mounted connector knows its own route better than the environment does
+    — WB reads ``WB_TRANSPORT``/``WB_DOM_FALLBACK`` through its settings,
+    which also come from a .env file — so its answer wins. Without a mounted
+    connector the environment decides, which is what the operator CLI does
+    too. Nothing here opens a browser or touches the network.
+    """
     canonical_name = canonical(name)
     module = _MOUNTED_MODULES.get(name) or _MOUNTED_MODULES.get(canonical_name)
     probe = getattr(module, "effective_route", None)
@@ -435,9 +475,23 @@ def _effective_capabilities(name: str) -> dict[str, Any]:
     ),
 )
 async def marketplace_sources() -> MarketplaceSourcesResponse:
-    """List which connectors this unified server actually mounted."""
+    """List which connectors this unified server actually mounted.
+
+    ## Why this exists
+
+    Connectors are imported defensively, so a missing dependency removes a
+    marketplace instead of killing the server. That is the right failure mode, but it is invisible
+    from the client: absent tools look the same as a source that simply found
+    nothing. Call this before concluding a marketplace has no results — if it
+    is in ``skipped``, it was never queried at all.
+
+    Full field list and error codes: `guide://marketplace/marketplace_sources`.
+    """
     return MarketplaceSourcesResponse(
         mounted=sorted(_MOUNTED),
+        # Scrubbed again on the way out: `skipped` is a success answer, and a
+        # reason recorded elsewhere must not become a leak just because it
+        # reached this dict without the helper.
         skipped={name: redact_error_text(reason, 200) for name, reason in sorted(_SKIPPED.items())},
         mounted_count=len(_MOUNTED),
         skipped_count=len(_SKIPPED),
@@ -445,6 +499,11 @@ async def marketplace_sources() -> MarketplaceSourcesResponse:
             name: {**metadata, **_effective_capabilities(name), "mounted": name in {canonical(m) for m in _MOUNTED}}
             for name, metadata in CAPABILITIES.items()
         },
+        # The browser is involved for every mounted source whose effective
+        # route uses it — including Wildberries in DOM mode and in the default
+        # API mode with the DOM fallback on. The old list was built from the
+        # static tier only, so a configured WB said "no browser needed" right
+        # before wb_search went through CDP (R11).
         needs_cdp=sorted(name for name in _MOUNTED if _effective_capabilities(name).get("may_use_cdp") is True),
         server_version=SERVER_VERSION,
     )
@@ -461,7 +520,19 @@ async def marketplace_sources() -> MarketplaceSourcesResponse:
     ),
 )
 async def marketplace_health() -> MarketplaceHealthResponse:
-    """Report transport health from local state, spending no navigation."""
+    """Report transport health from local state, spending no navigation.
+
+    Answers, before a fan-out: is the scraping Chrome reachable (no autostart,
+    nothing opened, nothing closed), which hosts are in breaker cooldown and for
+    how long, which challenge pages are retained, and which page a human opens
+    to unblock each mounted source. It cannot prove a marketplace is up — only a
+    call can; it is the cheap pre-flight that replaces finding a dead Chrome by
+    failing.
+
+    Full field list and error codes: `guide://marketplace/marketplace_health`.
+    """
+    # The CDP probe is two blocking HTTP GETs (up to ~2 s each against a dead
+    # port), so it runs off the event loop like the other /json reads do.
     cdp = await asyncio.to_thread(_health_part, "cdp", _cdp_health, {"reachable": False})
     return MarketplaceHealthResponse(
         cdp=cdp,
@@ -472,7 +543,14 @@ async def marketplace_health() -> MarketplaceHealthResponse:
     )
 
 
+# Advertised output schemas are the dominant constant cost of an MCP mount:
+# replace the full Pydantic tree with top-level field names (~64 % fewer
+# wire tokens on the unified server).
 apply_compact_output_schemas(mcp)
+
+# The reference half of every tool description is served as an MCP resource
+# (guide://<source>/<tool>) and the error taxonomy as marketplace://errors, so
+# the agent pays for them when it reads them instead of on every request.
 register_reference_resources(mcp)
 if "compare" not in _MOUNTED:
     register_prompts(mcp)
