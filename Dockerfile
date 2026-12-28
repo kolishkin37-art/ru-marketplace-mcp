@@ -110,8 +110,24 @@ FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6
 
 # Playwright's bundled Node driver needs libatomic even with a remote browser.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libatomic1 \
+    && apt-get install -y --no-install-recommends \
+        libatomic1 \
+        chromium \
+        xvfb \
+        xauth \
+        fonts-liberation \
+        fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
+
+# The connectors' CDP tier expects an operator-owned Chrome. In a detached
+# Render container there is no desktop session, so provide a real Chromium
+# process with a private virtual display rather than a headless browser.
+# CDP remains bound to 127.0.0.1 by chrome_cdp.py; it is never exposed publicly.
+RUN printf '%s\\n' \
+    '#!/bin/sh' \
+    'exec xvfb-run -a -s "-screen 0 1365x768x24 -nolisten tcp" /usr/bin/chromium --disable-dev-shm-usage "$@"' \
+    > /usr/local/bin/chrome-cdp-wrapper \
+    && chmod 0755 /usr/local/bin/chrome-cdp-wrapper
 
 # Run as an unprivileged user: a scraper reachable over HTTP should not be root
 # inside its container. Create the user first so the copied tree is owned by it.
@@ -135,7 +151,10 @@ COPY --chown=app:app skills/ /app/skills/
 # directly, and keep Python from writing .pyc files or buffering stdout/stderr.
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    CHROME_BINARY=/usr/local/bin/chrome-cdp-wrapper \
+    CHROME_HEADLESS=0 \
+    WB_TRANSPORT=dom
 
 # HTTP transport is the only mode that makes sense in a detached container:
 # stdio needs a client attached to this process's stdin/stdout, which nothing
