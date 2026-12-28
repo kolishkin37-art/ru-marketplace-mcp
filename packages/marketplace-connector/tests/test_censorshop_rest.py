@@ -85,9 +85,7 @@ def test_censorshop_search_maps_yandex_and_returns_real_offer_fields(monkeypatch
         return _Result()
 
     monkeypatch.setitem(server._MOUNTED_MODULES, "compare", SimpleNamespace(compare_prices=compare_prices))
-    response = asyncio.run(
-        server.censorshop_search(_Request({"q": " phone ", "marketplace": "yandex", "limit": 3}))
-    )
+    response = asyncio.run(server.censorshop_search(_Request({"q": " phone ", "marketplace": "yandex", "limit": 3})))
 
     assert response.status_code == 200
     assert calls == [
