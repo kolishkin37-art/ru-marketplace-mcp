@@ -123,7 +123,7 @@ RUN apt-get update \
 # Render container there is no desktop session, so provide a real Chromium
 # process with a private virtual display rather than a headless browser.
 # CDP remains bound to 127.0.0.1 by chrome_cdp.py; it is never exposed publicly.
-RUN printf '%s\\n' \
+RUN printf '%s\n' \
     '#!/bin/sh' \
     'exec xvfb-run -a -s "-screen 0 1365x768x24 -nolisten tcp" /usr/bin/chromium --disable-dev-shm-usage "$@"' \
     > /usr/local/bin/chrome-cdp-wrapper \
