@@ -1,0 +1,42 @@
+name: CensorShop live smoke test
+on:
+  push:
+    paths:
+      - ".github/workflows/censorshop-live-smoke.yml"
+jobs:
+  live-search:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        marketplace: [yandex, wildberries, ozon]
+    steps:
+      - name: POST live search request
+        env:
+          MARKETPLACE: ${{ matrix.marketplace }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request, urllib.error
+          payload = json.dumps({"q": "чехол для iphone 15", "marketplace": os.environ["MARKETPLACE"], "limit": 3}).encode()
+          req = urllib.request.Request(
+              "https://ru-marketplace-mcp-zb4v.onrender.com/search",
+              data=payload,
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=90) as response:
+                  data = json.loads(response.read())
+                  print(json.dumps({
+                      "http_status": response.status,
+                      "marketplace": os.environ["MARKETPLACE"],
+                      "result_count": len(data.get("results", [])),
+                      "complete": data.get("complete"),
+                      "source_outcomes": data.get("source_outcomes", []),
+                      "warnings": data.get("warnings", []),
+                      "error": data.get("error"),
+                  }, ensure_ascii=False))
+          except urllib.error.HTTPError as exc:
+              print("HTTP", exc.code, exc.read().decode("utf-8", "replace")[:2000])
+              raise
+          PY
