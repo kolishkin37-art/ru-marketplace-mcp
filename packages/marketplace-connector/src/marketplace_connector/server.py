@@ -303,11 +303,15 @@ async def censorshop_search(request: Request) -> JSONResponse:
     if not callable(compare_fn):
         return JSONResponse({"error": "Модуль сравнения не загружен."}, status_code=503)
 
+    # The Android API uses the short label "yandex"; compare_prices
+    # accepts the registry's canonical source name "yandex_market".
+    compare_source = "yandex_market" if source == "yandex" else source
+
     try:
         result = await compare_fn(
             query.strip(),
             per_source_limit=limit,
-            sources=[source],
+            sources=[compare_source],
             in_stock_only=False,
             sort_by="price",
         )
