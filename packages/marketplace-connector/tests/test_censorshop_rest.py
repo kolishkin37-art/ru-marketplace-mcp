@@ -39,6 +39,7 @@ def _reset_search_limits():
         ({}, 400),
         ({"q": "x", "marketplace": "ozon"}, 400),
         ({"q": "phone", "marketplace": "unknown"}, 400),
+        ({"q": "phone", "marketplace": []}, 400),
         ({"q": "phone", "marketplace": "ozon", "limit": True}, 400),
         ({"q": "phone", "marketplace": "ozon", "limit": 6}, 400),
     ],
