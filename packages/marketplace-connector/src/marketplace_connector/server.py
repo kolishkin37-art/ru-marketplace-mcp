@@ -50,10 +50,14 @@ from __future__ import annotations
 
 import asyncio
 import ntpath
+import time
+from collections import deque
 from collections.abc import Callable
 from typing import Any
 
 from fastmcp import FastMCP
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 from mcp.types import ToolAnnotations
 from mcp_core.logging import log_event
 from mcp_core.mcp_prompts import register_prompts
@@ -255,6 +259,84 @@ def _mount_all() -> None:
 
 
 _mount_all()
+
+
+# CensorShop's narrow public REST adapter. FastMCP custom routes are not
+# covered by MCP bearer middleware, so this endpoint exposes only bounded,
+# read-only product search and applies its own per-client rate limit.
+_SEARCH_RATE_WINDOW_S = 60.0
+_SEARCH_RATE_MAX = 8
+_SEARCH_RATE_EVENTS: dict[str, deque[float]] = {}
+
+
+@mcp.custom_route("/search", methods=["POST"])
+async def censorshop_search(request: Request) -> JSONResponse:
+    """Small REST adapter for the CensorShop Android client."""
+    client = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    events = _SEARCH_RATE_EVENTS.setdefault(client, deque())
+    while events and now - events[0] >= _SEARCH_RATE_WINDOW_S:
+        events.popleft()
+    if len(events) >= _SEARCH_RATE_MAX:
+        return JSONResponse({"error": "Слишком много запросов. Попробуйте позже."}, status_code=429)
+    events.append(now)
+
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Ожидается JSON."}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "Ожидается JSON-объект."}, status_code=400)
+
+    query = payload.get("q")
+    source = payload.get("marketplace")
+    limit = payload.get("limit", 5)
+    if not isinstance(query, str) or not 2 <= len(query.strip()) <= 200:
+        return JSONResponse({"error": "Запрос должен содержать от 2 до 200 символов."}, status_code=400)
+    if source not in {"ozon", "wildberries", "yandex"}:
+        return JSONResponse({"error": "Неизвестный маркетплейс."}, status_code=400)
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 5:
+        return JSONResponse({"error": "Лимит должен быть от 1 до 5."}, status_code=400)
+
+    compare_module = _MOUNTED_MODULES.get("compare")
+    compare_fn = getattr(compare_module, "compare_prices", None) if compare_module else None
+    if not callable(compare_fn):
+        return JSONResponse({"error": "Модуль сравнения не загружен."}, status_code=503)
+
+    try:
+        result = await compare_fn(
+            query.strip(),
+            per_source_limit=limit,
+            sources=[source],
+            in_stock_only=False,
+            sort_by="price",
+        )
+        data = result.model_dump(mode="json", exclude_none=True) if hasattr(result, "model_dump") else {}
+        offers = []
+        for offer in data.get("offers", []):
+            title = offer.get("title") or ""
+            url = offer.get("url") or ""
+            if not title or not isinstance(url, str) or not url.startswith(("https://", "http://")):
+                continue
+            offers.append({
+                "title": title,
+                "url": url,
+                "snippet": offer.get("seller") or offer.get("brand") or "",
+                "marketplace": source,
+                "price_rub": offer.get("price_rub"),
+                "rating": offer.get("rating"),
+                "rating_count": offer.get("rating_count"),
+            })
+        return JSONResponse({
+            "results": offers,
+            "offers": offers,
+            "source_outcomes": data.get("source_outcomes", []),
+            "complete": data.get("complete", False),
+            "warnings": data.get("warnings", []),
+        })
+    except Exception as exc:
+        log_event("censorshop.search_failed", source=source, error=type(exc).__name__)
+        return JSONResponse({"error": "Поиск временно недоступен."}, status_code=502)
 
 
 # START_BLOCK_HEALTH
