@@ -18,10 +18,10 @@ class _Request:
         self.client = SimpleNamespace(host=host)
         self.headers = {} if content_length is None else {"content-length": content_length}
 
-    async def body(self):
+    async def stream(self):
         if isinstance(self._payload, Exception):
             raise self._payload
-        return json.dumps(self._payload).encode("utf-8")
+        yield json.dumps(self._payload).encode("utf-8")
 
 
 @pytest.fixture(autouse=True)
