@@ -56,8 +56,6 @@ from collections.abc import Callable
 from typing import Any
 
 from fastmcp import FastMCP
-from starlette.requests import Request
-from starlette.responses import JSONResponse
 from mcp.types import ToolAnnotations
 from mcp_core.logging import log_event
 from mcp_core.mcp_prompts import register_prompts
@@ -66,6 +64,8 @@ from mcp_core.redact import redact_error_text
 from mcp_core.resources import mount_child, register_reference_resources
 from mcp_core.source_selection import ENV_VAR, canonical, selected, wanted
 from pydantic import BaseModel, Field
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from marketplace_connector.capabilities import CAPABILITIES, effective_capabilities
 from marketplace_connector.unblock import UNBLOCK_PAGES
