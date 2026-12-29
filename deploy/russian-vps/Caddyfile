@@ -1,0 +1,10 @@
+{
+  email {
+    # Optional: set ACME_EMAIL in the environment if desired.
+  }
+}
+
+{$CENSORSHOP_DOMAIN} {
+  encode zstd gzip
+  reverse_proxy marketplace:8000
+}
