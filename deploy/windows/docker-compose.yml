@@ -1,0 +1,21 @@
+services:
+  marketplace:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: censorshop-marketplace:local
+    command: ["marketplace-mcp"]
+    restart: unless-stopped
+    environment:
+      MCP_TRANSPORT: http
+      MCP_HTTP_HOST: 0.0.0.0
+      MCP_HTTP_PORT: "8000"
+      MCP_HTTP_PATH: /mcp
+      MCP_HTTP_AUTH_TOKEN: ${MCP_HTTP_AUTH_TOKEN:?Set MCP_HTTP_AUTH_TOKEN in .env}
+      MCP_HTTP_TENANT_ID: ${MCP_HTTP_TENANT_ID:?Set MCP_HTTP_TENANT_ID in .env}
+      MARKETPLACE_SOURCES: wb,yandex_market,ozon,compare
+      COMPARE_SOURCE_TIMEOUT: "35"
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
