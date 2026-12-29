@@ -2,6 +2,17 @@ name: ARM64 image compatibility
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - Dockerfile.stdio
+      - .dockerignore
+      - uv.lock
+      - pyproject.toml
+      - packages/*/pyproject.toml
+      - packages/*/src/**
+      - .github/workflows/arm64-image-compatibility.yml
 
 permissions:
   contents: read
