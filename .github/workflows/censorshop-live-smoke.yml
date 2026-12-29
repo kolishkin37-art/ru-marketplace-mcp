@@ -5,27 +5,6 @@ on:
     paths:
       - ".github/workflows/censorshop-live-smoke.yml"
 jobs:
-  public-index-probe:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Probe Bing RSS for indexed marketplace cards
-        run: |
-          python - <<'PY'
-          import urllib.parse, urllib.request, xml.etree.ElementTree as ET, json
-          for marketplace, domain in [("ozon", "ozon.ru/product"), ("wildberries", "wildberries.ru/catalog")]:
-              query = f'site:{domain} "чехол для iphone 15"'
-              url = "https://www.bing.com/search?" + urllib.parse.urlencode({"q": query, "format": "rss", "mkt": "ru-RU", "setlang": "ru"})
-              req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-              with urllib.request.urlopen(req, timeout=25) as response:
-                  root = ET.fromstring(response.read())
-              items = root.findall("./channel/item")
-              found = []
-              for item in items:
-                  title, link, desc = (item.findtext(k) or "" for k in ("title", "link", "description"))
-                  if link.startswith("https://") and domain.split("/")[0] in link:
-                      found.append({"title": title, "url": link, "snippet": desc[:240]})
-              print(json.dumps({"marketplace": marketplace, "rss_items": len(items), "matches": found[:5]}, ensure_ascii=False))
-          PY
   live-search:
     runs-on: ubuntu-latest
     strategy:
