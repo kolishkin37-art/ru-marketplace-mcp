@@ -2,6 +2,9 @@ name: ARM64 image compatibility
 
 on:
   workflow_dispatch:
+  # Temporary scheduled trigger: GitHub App commits do not start Actions push runs.
+  schedule:
+    - cron: '*/5 * * * *'
   push:
     branches: [main]
     paths:
