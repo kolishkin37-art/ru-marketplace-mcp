@@ -1,0 +1,45 @@
+name: Public SearXNG endpoint probe
+on:
+  push:
+    paths:
+      - ".github/workflows/public-searxng-probe.yml"
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check public search endpoints
+        run: |
+          python - <<'PY'
+          import concurrent.futures, urllib.parse, urllib.request, json
+          instances = [
+              "https://metacat.online",
+              "https://nyc1.sx.ggtyler.dev",
+              "https://ooglester.com",
+              "https://search.080609.xyz",
+              "https://search.canine.tools",
+              "https://search.catboy.house",
+              "https://search.citw.lgbt",
+              "https://search.einfachzocken.eu",
+              "https://search.federicociro.com",
+              "https://search.hbubli.cc",
+              "https://search.im-in.space",
+              "https://search.indst.eu",
+          ]
+          query = 'site:ozon.ru/product "чехол для iphone 15"'
+          def probe(base):
+              out = {"instance": base}
+              for fmt in ("json", "html"):
+                  url = base + "/search?" + urllib.parse.urlencode({"q": query, "format": fmt, "language": "ru"})
+                  req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 CensorShop-probe/1.0"})
+                  try:
+                      with urllib.request.urlopen(req, timeout=12) as response:
+                          body = response.read(150000)
+                          out[fmt] = {"status": response.status, "content_type": response.headers.get("Content-Type"), "bytes": len(body), "sample": body[:100].decode("utf-8", "replace")}
+                  except Exception as exc:
+                      out[fmt] = {"error": type(exc).__name__ + ": " + str(exc)[:180]}
+              return out
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+              for result in pool.map(probe, instances):
+                  print(json.dumps(result, ensure_ascii=False))
+          PY
