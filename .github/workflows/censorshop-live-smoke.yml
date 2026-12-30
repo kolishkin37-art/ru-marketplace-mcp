@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - ".github/workflows/censorshop-live-smoke.yml"
+      - "packages/marketplace-connector/src/marketplace_connector/server.py"
 jobs:
   live-search:
     runs-on: ubuntu-latest
@@ -30,10 +31,12 @@ jobs:
           with urllib.request.urlopen(req, timeout=100) as response:
               data = json.loads(response.read())
               results = data.get("results", [])
+              priced = [item for item in results if isinstance(item.get("price_rub"), (int, float)) and item["price_rub"] > 0]
               print(json.dumps({
                   "http_status": response.status,
                   "marketplace": marketplace,
                   "result_count": len(results),
+                  "priced_count": len(priced),
                   "complete": data.get("complete"),
                   "source_outcomes": data.get("source_outcomes", []),
                   "warnings": data.get("warnings", []),
@@ -41,6 +44,8 @@ jobs:
               }, ensure_ascii=False))
               if not results:
                   raise SystemExit(f"{marketplace}: HTTP succeeded but no product offers were returned")
+              if not priced:
+                  raise SystemExit(f"{marketplace}: offers returned without a usable price")
               for item in results:
                   if not isinstance(item.get("title"), str) or not item["title"].strip():
                       raise SystemExit(f"{marketplace}: offer without a title")
