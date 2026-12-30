@@ -374,6 +374,9 @@ async def censorshop_search(request: Request) -> JSONResponse:
                     "price_rub": offer.get("price_rub"),
                     "rating": offer.get("rating"),
                     "rating_count": offer.get("rating_count"),
+                    "image_url": offer.get("image_url") or "",
+                    "price_with_subscription_rub": offer.get("price_with_subscription_rub"),
+                    "in_stock": offer.get("in_stock"),
                 }
             )
         return JSONResponse(
@@ -565,3 +568,4 @@ apply_compact_output_schemas(mcp)
 register_reference_resources(mcp)
 if "compare" not in _MOUNTED:
     register_prompts(mcp)
+
